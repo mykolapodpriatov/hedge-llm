@@ -30,6 +30,9 @@ type BackendConfig struct {
 	Model string `json:"model"`
 	// CostPerRequest is the relative speculative cost used by the cost ceiling.
 	CostPerRequest float64 `json:"cost_per_request"`
+	// Shadow starts this backend and records its first-token latency, but its
+	// tokens are never the client response.
+	Shadow bool `json:"shadow"`
 }
 
 // PolicyConfig is the JSON representation of a hedge policy (milliseconds for
@@ -352,7 +355,9 @@ func (c Config) BuildBackends(client *http.Client) []backend.Backend {
 		if b.APIKeyEnv != "" {
 			key = os.Getenv(b.APIKeyEnv)
 		}
-		out = append(out, backend.NewHTTPBackend(b.Name, b.BaseURL, key, b.Model, b.CostPerRequest, client))
+		httpBackend := backend.NewHTTPBackend(b.Name, b.BaseURL, key, b.Model, b.CostPerRequest, client)
+		httpBackend.IsShadow = b.Shadow
+		out = append(out, httpBackend)
 	}
 	return out
 }

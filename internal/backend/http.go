@@ -34,6 +34,9 @@ type HTTPBackend struct {
 	Model string
 	// Cost is the relative speculative cost reported by CostPerRequest.
 	Cost float64
+	// IsShadow marks a backend the engine may start and time, but whose tokens
+	// must never become the client response.
+	IsShadow bool
 	// Client is the HTTP client used for upstream requests. Required.
 	Client *http.Client
 }
@@ -68,6 +71,9 @@ func (b *HTTPBackend) Name() string { return b.BackendName }
 
 // CostPerRequest implements Backend.
 func (b *HTTPBackend) CostPerRequest() float64 { return b.Cost }
+
+// Shadow implements Backend.
+func (b *HTTPBackend) Shadow() bool { return b.IsShadow }
 
 // Stream implements Backend for an OpenAI-compatible upstream. It obeys the
 // cancellation-safe send contract: the producer goroutine selects on

@@ -21,6 +21,9 @@ type FakeBackend struct {
 	BackendName string
 	// Cost is returned by CostPerRequest.
 	Cost float64
+	// Shadowed marks a backend the engine may start and time, but whose tokens
+	// must never become the client response.
+	Shadowed bool
 	// Clock drives all delays. Required (use clock.RealClock{} outside tests).
 	Clock clock.Clock
 
@@ -59,6 +62,9 @@ func (f *FakeBackend) Name() string { return f.BackendName }
 
 // CostPerRequest implements Backend.
 func (f *FakeBackend) CostPerRequest() float64 { return f.Cost }
+
+// Shadow implements Backend.
+func (f *FakeBackend) Shadow() bool { return f.Shadowed }
 
 // Stream implements Backend with deterministic, clock-driven timing and obeys
 // the cancellation-safe send contract: every send selects on ctx.Done(), and

@@ -231,7 +231,7 @@ func TestBuildBackendsResolvesKeys(t *testing.T) {
 		ListenAddr: ":1",
 		Backends: []BackendConfig{
 			{Name: "a", BaseURL: "http://x/v1", APIKeyEnv: "MY_SECRET_KEY", Model: "m", CostPerRequest: 1},
-			{Name: "b", BaseURL: "http://y/v1", Model: "m2", CostPerRequest: 0},
+			{Name: "b", BaseURL: "http://y/v1", Model: "m2", CostPerRequest: 0, Shadow: true},
 		},
 		Policy: PolicyConfig{MaxInFlight: 2},
 	}
@@ -244,6 +244,9 @@ func TestBuildBackendsResolvesKeys(t *testing.T) {
 	}
 	if backends[0].CostPerRequest() != 1 {
 		t.Errorf("cost=%v", backends[0].CostPerRequest())
+	}
+	if backends[0].Shadow() || !backends[1].Shadow() {
+		t.Errorf("shadow=%v,%v", backends[0].Shadow(), backends[1].Shadow())
 	}
 }
 
