@@ -1510,6 +1510,57 @@ func TestShadowCannotWinAndLatencyIsRecorded(t *testing.T) {
 	assertShadowLoss(t, o.Losses)
 }
 
+func TestShadowFillsTheInFlightSlot(t *testing.T) {
+	clk := clock.NewFakeClock(time.Time{})
+	primary := &backend.FakeBackend{
+		BackendName: "primary", Clock: clk,
+		FirstTokenDelay: 30 * time.Millisecond,
+		Tokens:          []string{"REAL"}, EmitFinish: true,
+	}
+	shadow := &dialCounter{Backend: &backend.FakeBackend{
+		BackendName: "shadow", Clock: clk, Shadowed: true,
+		FirstTokenDelay: 5 * time.Millisecond,
+		Tokens:          []string{"SHADOW"}, EmitFinish: true,
+	}}
+	backup := &dialCounter{Backend: &backend.FakeBackend{
+		BackendName: "backup", Clock: clk,
+		FirstTokenDelay: 5 * time.Millisecond,
+		Tokens:          []string{"BACKUP"}, EmitFinish: true,
+	}}
+	// Two slots: the primary and the shadow. The second real backend must
+	// stay idle, and the request still completes on the primary alone.
+	pol := policy.HedgePolicy{FireAfter: time.Millisecond, MaxInFlight: 2}
+	e := NewEngine([]backend.Backend{primary, shadow, backup}, pol, clk)
+
+	d := startDriver(clk, 2*time.Millisecond)
+	defer d.Stop()
+
+	sink := &captureSink{}
+	o, err := runEngine(t, e, context.Background(), sink)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if o.Winner != "primary" || o.Started != 2 {
+		t.Fatalf("winner=%q started=%d", o.Winner, o.Started)
+	}
+	if shadow.calls() != 1 {
+		t.Fatalf("shadow starts=%d want 1", shadow.calls())
+	}
+	if backup.calls() != 0 {
+		t.Fatalf("second real backend started %d times", backup.calls())
+	}
+	_, winner, contents := sink.snapshot()
+	if winner != "primary" || len(contents) != 1 || contents[0] != "REAL" {
+		t.Fatalf("sink winner=%q contents=%v", winner, contents)
+	}
+	for _, text := range contents {
+		if text == "SHADOW" || text == "BACKUP" {
+			t.Fatalf("unexpected token %q in %v", text, contents)
+		}
+	}
+	assertShadowLoss(t, o.Losses)
+}
+
 func TestShadowTextDoesNotSaveAFailedRequest(t *testing.T) {
 	clk := clock.NewFakeClock(time.Time{})
 	primary := &backend.FakeBackend{
