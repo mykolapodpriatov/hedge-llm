@@ -1,0 +1,6 @@
+apiVersion: v2
+name: hedge-llm
+description: OpenAI-compatible proxy that races backends and cancels the losers
+type: application
+version: 0.1.0
+appVersion: dev
