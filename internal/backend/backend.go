@@ -34,6 +34,11 @@ type Backend interface {
 	// CostCeiling; it does NOT represent token spend.
 	CostPerRequest() float64
 
+	// Shadow reports whether this backend may be started and timed but must
+	// never supply the client response. A shadow that is the only backend to
+	// produce text still leaves the request failed.
+	Shadow() bool
+
 	// Stream issues the request and returns a channel of streamed chunks. It
 	// MUST obey the cancellation-safe send contract documented on this package:
 	// every send selects on ctx.Done(), and the channel is closed (and any

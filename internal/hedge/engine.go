@@ -79,7 +79,7 @@ type Sink interface {
 }
 
 // Loss reasons recorded on Loss.Reason. They are bounded to this small fixed
-// set so the hedge_backend_losses_total metric's cardinality is backends × 3.
+// set so the hedge_backend_losses_total metric's cardinality is backends × 4.
 const (
 	// LossReasonError means the backend's Stream() failed synchronously, so it
 	// never issued an upstream request.
@@ -91,6 +91,10 @@ const (
 	// win — a loser torn down the instant a winner committed, or a backend torn
 	// down on client disconnect / run teardown before producing a usable token.
 	LossReasonCanceled = "canceled"
+	// LossReasonShadow means the backend was tagged shadow. It was started and,
+	// when it produced a usable token, its latency was recorded, but it is not
+	// allowed to win.
+	LossReasonShadow = "shadow"
 )
 
 // Loss records that one started backend did not win a run, and why. Winners are
@@ -98,9 +102,13 @@ const (
 type Loss struct {
 	// Backend is the losing backend's name.
 	Backend string
-	// Reason is one of LossReasonError, LossReasonNoUsableToken, or
-	// LossReasonCanceled.
+	// Reason is one of LossReasonError, LossReasonNoUsableToken,
+	// LossReasonCanceled, or LossReasonShadow.
 	Reason string
+	// FirstToken is the time from Run start to this backend's first usable
+	// token. Zero when it produced none. A shadow backend keeps this even
+	// though it cannot win.
+	FirstToken time.Duration
 }
 
 // Outcome summarises a completed hedge run for metrics/inspection.
@@ -481,7 +489,7 @@ func (r *run) losses() []Loss {
 		if reason == "" {
 			reason = LossReasonCanceled
 		}
-		out = append(out, Loss{Backend: st.be.Name(), Reason: reason})
+		out = append(out, Loss{Backend: st.be.Name(), Reason: reason, FirstToken: st.firstAt})
 	}
 	return out
 }
@@ -729,12 +737,22 @@ func (r *run) race(sink Sink) (winnerName string, firstTok, primaryFirst time.Du
 			usable := ev.chunk.IsUsable()
 			if usable && st.firstAt == 0 {
 				st.firstAt = e.clk.Now().Sub(r.start)
-				if ev.idx == 0 {
+				// A shadow in the primary slot is timed, but it is not the
+				// primary's first token for latency-saved.
+				if ev.idx == 0 && !st.be.Shadow() {
 					primaryFirst = st.firstAt
 				}
 			}
 			if !usable {
 				// Empty/heartbeat/finish-only chunk never wins.
+				continue
+			}
+			if st.be.Shadow() {
+				// A shadow is raced and timed, then recorded as a loss. Its
+				// tokens are never committed, even if every real backend fails.
+				if st.lossReason == "" {
+					st.lossReason = LossReasonShadow
+				}
 				continue
 			}
 			// First usable token → winner via sync.Once.

@@ -1477,6 +1477,84 @@ func (s *commitSignalSink) Commit(_ string, first oapi.Chunk) error {
 func (s *commitSignalSink) Chunk(_ oapi.Chunk) error { return nil }
 
 // probeSink records the first committed content and whether commit happened.
+func TestShadowCannotWinAndLatencyIsRecorded(t *testing.T) {
+	clk := clock.NewFakeClock(time.Time{})
+	primary := &backend.FakeBackend{
+		BackendName: "primary", Clock: clk,
+		FirstTokenDelay: 30 * time.Millisecond,
+		Tokens:          []string{"REAL"}, EmitFinish: true,
+	}
+	shadow := &backend.FakeBackend{
+		BackendName: "shadow", Clock: clk, Shadowed: true,
+		FirstTokenDelay: 5 * time.Millisecond,
+		Tokens:          []string{"SHADOW"}, EmitFinish: true,
+	}
+	pol := policy.HedgePolicy{FireAfter: time.Millisecond, MaxInFlight: 2}
+	e := NewEngine([]backend.Backend{primary, shadow}, pol, clk)
+
+	d := startDriver(clk, 2*time.Millisecond)
+	defer d.Stop()
+
+	sink := &captureSink{}
+	o, err := runEngine(t, e, context.Background(), sink)
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if o.Winner != "primary" || o.Started != 2 {
+		t.Fatalf("winner=%q started=%d", o.Winner, o.Started)
+	}
+	_, winner, contents := sink.snapshot()
+	if winner != "primary" || len(contents) != 1 || contents[0] != "REAL" {
+		t.Fatalf("sink winner=%q contents=%v", winner, contents)
+	}
+	assertShadowLoss(t, o.Losses)
+}
+
+func TestShadowTextDoesNotSaveAFailedRequest(t *testing.T) {
+	clk := clock.NewFakeClock(time.Time{})
+	primary := &backend.FakeBackend{
+		BackendName: "primary", Clock: clk,
+		StartErr: errors.New("down"),
+	}
+	shadow := &backend.FakeBackend{
+		BackendName: "shadow", Clock: clk, Shadowed: true,
+		FirstTokenDelay: 5 * time.Millisecond,
+		Tokens:          []string{"SHADOW"}, EmitFinish: true,
+	}
+	pol := policy.HedgePolicy{FireAfter: time.Millisecond, MaxInFlight: 2}
+	e := NewEngine([]backend.Backend{primary, shadow}, pol, clk)
+
+	d := startDriver(clk, 2*time.Millisecond)
+	defer d.Stop()
+
+	sink := &captureSink{}
+	o, err := runEngine(t, e, context.Background(), sink)
+	if !errors.Is(err, ErrAllBackendsFailed) {
+		t.Fatalf("err=%v want ErrAllBackendsFailed", err)
+	}
+	if o.Winner != "" {
+		t.Fatalf("winner=%q", o.Winner)
+	}
+	if committed, _, contents := sink.snapshot(); committed || len(contents) != 0 {
+		t.Fatalf("committed=%v contents=%v", committed, contents)
+	}
+	assertShadowLoss(t, o.Losses)
+}
+
+func assertShadowLoss(t *testing.T, losses []Loss) {
+	t.Helper()
+	for _, loss := range losses {
+		if loss.Backend != "shadow" {
+			continue
+		}
+		if loss.Reason != LossReasonShadow || loss.FirstToken <= 0 {
+			t.Fatalf("shadow loss=%+v", loss)
+		}
+		return
+	}
+	t.Fatalf("shadow missing from %+v", losses)
+}
+
 type probeSink struct {
 	mu           sync.Mutex
 	committed    bool

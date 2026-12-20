@@ -220,7 +220,7 @@ Implemented and tested:
 Designed for future work:
 
 - [x] Per-model policy overrides (`policy_overrides`)
-- [ ] Shadow/canary mode
+- [x] Shadow mode (`"shadow": true`): the backend is raced and timed, and cannot win
 - [ ] Anthropic/Gemini normalization adapters
 - [ ] Kubernetes sidecar chart
 
