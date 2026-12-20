@@ -1,0 +1,8 @@
+image:
+  # Placeholder named in the README. Not a published registry image.
+  repository: hedge-llm
+  tag: dev
+  pullPolicy: IfNotPresent
+
+service:
+  port: 8080

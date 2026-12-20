@@ -86,6 +86,14 @@ The config is mounted read-only and API keys stay in the environment, named by `
 
 CI builds the image on every push, then asserts that `-version` reports the stamped value and that the image does not run as root.
 
+### Helm
+
+The chart image placeholder is `hedge-llm:dev`, the same name as `docker build -t hedge-llm`. It is not a published image. Render it locally. CI does the same render and does not install the chart:
+
+```bash
+helm template hedge-llm charts/hedge-llm
+```
+
 ### Configuration
 
 Configuration is a JSON file; a few operational knobs can be overridden by environment variables.
@@ -222,7 +230,7 @@ Designed for future work:
 - [x] Per-model policy overrides (`policy_overrides`)
 - [x] Shadow mode (`"shadow": true`): the backend is raced and timed, and cannot win
 - [ ] Anthropic/Gemini normalization adapters
-- [ ] Kubernetes sidecar chart
+- [x] Helm chart (`charts/hedge-llm`, image placeholder `hedge-llm:dev`)
 
 ## Development
 
