@@ -11,8 +11,9 @@ import "encoding/json"
 type Message struct {
 	// Role is the author role, e.g. "system", "user", or "assistant".
 	Role string `json:"role"`
-	// Content is the message text. OpenAI also allows structured content; for
-	// hedge-llm's transparent-proxy role a string is sufficient.
+	// Content is the message text when the client sent a plain string. It is
+	// empty for structured content parts or null content; those shapes still
+	// reach the upstream via Request's raw message bytes.
 	Content string `json:"content"`
 	// Name optionally identifies the speaker for multi-actor conversations.
 	Name string `json:"name,omitempty"`
@@ -33,6 +34,13 @@ type Request struct {
 	// Extra holds every other top-level field from the original request so it
 	// can be forwarded verbatim. It is populated by [DecodeRequest].
 	Extra map[string]json.RawMessage `json:"-"`
+
+	// rawMessages holds each message exactly as the client sent it. The typed
+	// Messages view only models role/string-content/name, but real messages
+	// also carry structured content parts (vision), assistant tool_calls, and
+	// tool_call_id on tool results. EncodeUpstream forwards these bytes so
+	// nothing the client sent is rejected or silently stripped.
+	rawMessages []json.RawMessage
 }
 
 // DecodeRequest parses an OpenAI-compatible request body, capturing recognised
@@ -51,7 +59,7 @@ func DecodeRequest(data []byte) (*Request, error) {
 				return nil, err
 			}
 		case "messages":
-			if err := json.Unmarshal(v, &req.Messages); err != nil {
+			if err := req.decodeMessages(v); err != nil {
 				return nil, err
 			}
 		case "stream":
@@ -63,6 +71,36 @@ func DecodeRequest(data []byte) (*Request, error) {
 		}
 	}
 	return req, nil
+}
+
+// decodeMessages records the raw messages for verbatim forwarding and fills
+// the typed Messages view from them. Content is only lifted into the view
+// when it is a plain string; structured content parts and a null content
+// (assistant tool-call turns) leave it empty but still forward via the raw
+// bytes. A message that is not a JSON object is an error, as before.
+func (r *Request) decodeMessages(data json.RawMessage) error {
+	var raws []json.RawMessage
+	if err := json.Unmarshal(data, &raws); err != nil {
+		return err
+	}
+	r.rawMessages = raws
+	r.Messages = make([]Message, len(raws))
+	for i, raw := range raws {
+		var view struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+			Name    string          `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &view); err != nil {
+			return err
+		}
+		msg := Message{Role: view.Role, Name: view.Name}
+		// A non-string content is not an error: it forwards raw. Only a
+		// string is mirrored into the typed view.
+		_ = json.Unmarshal(view.Content, &msg.Content)
+		r.Messages[i] = msg
+	}
+	return nil
 }
 
 // EncodeUpstream serialises the request for sending to an upstream backend,
@@ -79,7 +117,14 @@ func (r *Request) EncodeUpstream(upstreamModel string) ([]byte, error) {
 		return nil, err
 	}
 	out["model"] = model
-	msgs, err := json.Marshal(r.Messages)
+	// Prefer the messages as received; fall back to the typed view for a
+	// Request built by hand (or whose Messages were replaced after decoding).
+	var msgs []byte
+	if r.rawMessages != nil && len(r.rawMessages) == len(r.Messages) {
+		msgs, err = json.Marshal(r.rawMessages)
+	} else {
+		msgs, err = json.Marshal(r.Messages)
+	}
 	if err != nil {
 		return nil, err
 	}
